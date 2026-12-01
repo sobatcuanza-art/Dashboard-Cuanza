@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import type {
   ActivityRecord,
@@ -59,8 +60,118 @@ export interface CuanzaStoreData {
   cmoReports: CmoReportRecord[];
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+function resolveDataDir(): string {
+  const customDir = process.env.CUANZA_DATA_DIR?.trim();
+  if (customDir) {
+    return path.resolve(customDir);
+  }
+  if (process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV)) {
+    return path.join(os.tmpdir(), 'cuanza-data');
+  }
+  return path.resolve(process.cwd(), 'data');
+}
+
+const DATA_DIR = resolveDataDir();
 const STORE_PATH = path.join(DATA_DIR, 'cuanza-store.json');
+const CLOUD_STORE_KEY = 'cuanza:cmo:store:v1';
+
+let storeDirtyForCloud = false;
+let cloudSyncedAtMs = 0;
+
+export function getDataDir(): string {
+  return DATA_DIR;
+}
+
+function getCloudKvConfig(): { url: string; token: string } | null {
+  const rawUrl =
+    process.env.KV_REST_API_URL?.trim() ||
+    process.env.UPSTASH_REDIS_REST_URL?.trim() ||
+    '';
+  const token =
+    process.env.KV_REST_API_TOKEN?.trim() ||
+    process.env.UPSTASH_REDIS_REST_TOKEN?.trim() ||
+    '';
+  if (!rawUrl || !token) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return null;
+    }
+    return { url: parsed.toString().replace(/\/$/, ''), token };
+  } catch {
+    return null;
+  }
+}
+
+export function isCloudStoreConfigured(): boolean {
+  return getCloudKvConfig() !== null;
+}
+
+export async function syncStoreFromCloud(): Promise<void> {
+  const kv = getCloudKvConfig();
+  if (!kv) return;
+
+  // Avoid excessive round-trips if another call on this warm instance just synced (< 1s)
+  if (fs.existsSync(STORE_PATH) && Date.now() - cloudSyncedAtMs < 1000) {
+    return;
+  }
+
+  try {
+    const res = await fetch(`${kv.url}/get/${encodeURIComponent(CLOUD_STORE_KEY)}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${kv.token}`,
+      },
+    });
+    if (!res.ok) return;
+    const payload = (await res.json()) as { result?: unknown };
+    if (typeof payload.result === 'string' && payload.result.trim().startsWith('{')) {
+      ensureStoreFile();
+      const parsedCheck = JSON.parse(payload.result) as Partial<CuanzaStoreData>;
+      if (parsedCheck && typeof parsedCheck === 'object') {
+        const tempPath = `${STORE_PATH}.cloud.tmp`;
+        fs.writeFileSync(tempPath, payload.result, 'utf8');
+        fs.renameSync(tempPath, STORE_PATH);
+        storeDirtyForCloud = false;
+      }
+    }
+    cloudSyncedAtMs = Date.now();
+  } catch (err) {
+    console.error('[Cuanza Store] Gagal menyinkronkan data dari cloud KV:', err);
+  }
+}
+
+export async function flushStoreToCloudIfDirty(): Promise<void> {
+  if (!storeDirtyForCloud) return;
+  const kv = getCloudKvConfig();
+  if (!kv) {
+    storeDirtyForCloud = false;
+    return;
+  }
+
+  try {
+    if (!fs.existsSync(STORE_PATH)) return;
+    const serialized = fs.readFileSync(STORE_PATH, 'utf8');
+    const res = await fetch(`${kv.url}/set/${encodeURIComponent(CLOUD_STORE_KEY)}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${kv.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: serialized,
+    });
+    if (res.ok) {
+      storeDirtyForCloud = false;
+      cloudSyncedAtMs = Date.now();
+    } else {
+      console.error(
+        `[Cuanza Store] Gagal menyimpan data ke cloud KV (HTTP ${res.status}).`
+      );
+    }
+  } catch (err) {
+    console.error('[Cuanza Store] Gagal menulis data ke cloud KV:', err);
+  }
+}
 
 export const DEFAULT_WEEKLY_AUTOMATION: WeeklyAutomationConfig = {
   enabled: true,
@@ -351,6 +462,7 @@ export function writeStore(next: CuanzaStoreData): void {
   const tempPath = `${STORE_PATH}.tmp`;
   fs.writeFileSync(tempPath, JSON.stringify(next, null, 2), 'utf8');
   fs.renameSync(tempPath, STORE_PATH);
+  storeDirtyForCloud = true;
 }
 
 const MONTH_NAMES_ID = [
