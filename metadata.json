@@ -1,0 +1,6 @@
+{
+  "name": "CUANZA CMO — Marketing Command Center",
+  "description": "Pusat kendali pemasaran eksekutif dan intelijen bisnis internal untuk Cuanza.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-cuanza-navy: #0A192F;
+  --color-cuanza-navy-light: #132B54;
+  --color-cuanza-navy-muted: #1E3A6E;
+  --color-cuanza-yellow: #FACC15;
+  --color-cuanza-yellow-hover: #EAB308;
+  --color-cuanza-surface: #F4F6F9;
+  --color-cuanza-border: #E2E8F0;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color: #0A192F;
+    background-color: #F4F6F9;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
